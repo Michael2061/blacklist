@@ -8,37 +8,47 @@ on:
 permissions:
   contents: write
 
+# Verhindert Push-Konflikte, wenn sich manueller Lauf und Cron überschneiden
+concurrency:
+  group: daily-blocklist
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
-      
+    timeout-minutes: 15
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
           cache: true
 
-      - name: Verify and Install Dependencies
-        run: |
-          go mod tidy
-          go mod download
+      - name: Install Dependencies
+        run: go mod download
 
       - name: Run Go Optimizer
         run: go run merge.go
+
+      # Verhindert, dass eine leere/kaputte Blockliste committet wird
+      # (merge.go endet bei Fehlern mit Exit-Code 0)
+      - name: Sanity Check
+        run: |
+          count=$(grep -vc '^#' blocklist.txt)
+          echo "Domains in Blocklist: $count"
+          [ "$count" -gt 10000 ] || { echo "Blocklist verdächtig klein – Abbruch!"; exit 1; }
 
       - name: Commit and Push changes
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          
+
           git add whitelist.txt blocklist.txt version.txt version.json sources.txt allowlist.txt blocklist.custom.txt
-          
+
           if git diff --cached --quiet; then
             echo "Keine Änderungen gefunden."
           else
